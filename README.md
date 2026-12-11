@@ -1,7 +1,7 @@
 # Him and Emily
 
 Two small language models, trained from scratch for an art piece, running in
-your browser. Open the page, wait for about 10 MB to load, and they talk.
+your browser. Open the page, wait for about 11 MB to load, and they talk.
 Tap the speaker button to hear them.
 
 - **Him** is angry. **Emily** is gentle. Each is its own model: 4,463,361
