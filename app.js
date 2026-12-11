@@ -1,10 +1,13 @@
 // The screen of the web demo: what firmware/him/main/ui.c and voice.c do on
 // a tower, for a phone. The face shows the mood of the sentence being
 // spoken, the last three sentences sit under it with the newest brightest,
-// a tap on the face is a poke. There is no voice here, so a sentence is
-// "spoken" by showing it word by word at about speaking pace.
-// Every word on screen is sampled from the models at run time.
+// a tap on the face is a poke. With the sound on each sentence is spoken by
+// its character's voice (sound.js) and its words appear as they are heard;
+// with it off a sentence is "spoken" by showing it word by word at about
+// speaking pace. Every word on screen and every sound is made from the
+// models' output at run time.
 import { Brain, Towers, simdSupported, TOK } from './engine.js';
+import { Sound } from './sound.js';
 
 const $ = (id) => document.getElementById(id);
 const NAME = ['him', 'emily'];
@@ -16,7 +19,11 @@ const FACE_W = 64, FACE_H = 80, FACE_BYTES = 1280;
 const towers = new Towers();
 const view = { him: [], emily: [], duo: [] };   // lines on screen, per view
 let mode = 'him';
-let speech = null;                     // the sentence being shown: { s, words, i, nextAt, mouthUntil, line }
+let speech = null;                     // the sentence being shown: { s, words, i, nextAt, mouthUntil, line, scale, endAt, env }
+const sound = new Sound();
+let soundOn = false;
+let pending = null;                    // with sound: the next sentence, taken early so its audio is made ahead
+let epoch = 0;                         // goes up at every poke or switch: audio asked for before it is dropped
 let gapUntil = 0, flashUntil = 0;
 let faces = null;
 const tokenLog = [];
@@ -112,46 +119,128 @@ function wordMs(w) {                   // about speaking pace
   return ms;
 }
 
+// Where the voice is sounding, in 30 ms steps, so the mouth can follow it.
+const ENV_MS = 30;
+function envelope(a) {
+  const step = Math.round(a.rate * ENV_MS / 1000), env = new Uint8Array(Math.ceil(a.pcm.length / step));
+  for (let i = 0; i < a.pcm.length; i++) if (a.pcm[i] > 1400 || a.pcm[i] < -1400) env[(i / step) | 0] = 1;
+  return env;
+}
+
+const audible = () => soundOn && sound.canPlay();
+
 function cutSpeech(t) {                // interrupted in mid-sentence, as the board cuts the audio
-  if (speech && speech.i < speech.words.length) {
+  if (speech && (speech.i < speech.words.length || (speech.endAt && t < speech.endAt - 150))) {
     speech.line.text += '—';
     linesDirty = true;
   }
   speech = null;
+  pending = null;
+  epoch++;
+  sound.stop();
   gapUntil = t + GAP_MS;
   for (const f of face) f.open = false;
 }
 
 function tickSpeech(t) {
+  // With sound: take the next sentence early and have its audio made while
+  // this one plays (voice.c synthesizes about 1.5 s ahead of the speaker).
+  if (!pending && audible()) {
+    const s = towers.take();
+    if (s) {
+      const p = pending = { s, audio: null, failed: false, since: t }, e = epoch;
+      sound.request(s).then((a) => { if (e === epoch) p.audio = a; }, () => { p.failed = true; });
+    }
+  }
   if (!speech) {
     if (t < gapUntil) return;
-    const s = towers.take();
+    let s, audio = null;
+    if (pending) {
+      if (audible() && !pending.audio && !pending.failed && t - pending.since < 5000) return;   // its audio is not made yet
+      s = pending.s;
+      audio = audible() ? pending.audio : null;
+      pending = null;
+    } else {
+      s = towers.take();
+    }
     if (!s) return;
     const L = view[mode], line = { who: s.who, text: '' };
     L.push(line);
     if (L.length > LINES) L.shift();
-    speech = { s, words: s.text.split(' '), i: 0, nextAt: t, mouthUntil: 0, line };
+    speech = { s, words: s.text.split(' '), i: 0, nextAt: t, mouthUntil: 0, line, scale: 1, endAt: 0, env: null, startAt: t };
+    if (audio && audio.pcm.length) {   // the words come up across the time the sentence sounds
+      const lead = sound.play(audio), ms = audio.pcm.length * 1000 / audio.rate;
+      let total = 0;
+      for (const w of speech.words) total += wordMs(w);
+      speech.startAt = speech.nextAt = t + lead;
+      speech.endAt = t + lead + ms;
+      speech.scale = ms * 0.93 / total;
+      speech.env = envelope(audio);
+    }
     const m = moodIndex(s.who, s.mood);
     if (m >= 0) face[s.who].mood = m;
     if (mode === 'duo') faceBtn.forEach((b, w) => b.classList.toggle('listening', w !== s.who));
   }
   // By the clock, not by the frame: the pace is the same at any frame rate.
   const sp = speech;
-  if (t - sp.nextAt > 1500) sp.nextAt = t;          // the page was in the background: carry on from now
+  const gap = sp.s.endRecord || sp.s.endTurn ? LINE_GAP_MS : GAP_MS;
+  if (!sp.endAt && t - sp.nextAt > 1500) sp.nextAt = t;   // the page was in the background: carry on from now
   while (speech && t >= sp.nextAt) {
     if (sp.i < sp.words.length) {
-      const w = sp.words[sp.i++], ms = wordMs(w);
+      const w = sp.words[sp.i++], ms = wordMs(w) * sp.scale;
       sp.line.text += (sp.line.text ? ' ' : '') + w;
       sp.mouthUntil = sp.nextAt + ms * 0.62;
       sp.nextAt += ms;
       linesDirty = true;
+    } else if (sp.endAt) {             // all words shown: wait for the voice to finish
+      if (t < sp.endAt) break;
+      gapUntil = sp.endAt + gap;
+      speech = null;
     } else {
-      gapUntil = sp.nextAt + (sp.s.endRecord || sp.s.endTurn ? LINE_GAP_MS : GAP_MS);
+      gapUntil = sp.nextAt + gap;
       speech = null;
     }
   }
-  for (const w of [0, 1]) face[w].open = !!speech && speech.s.who === w && t < speech.mouthUntil;
+  for (const w of [0, 1]) {
+    let open = false;
+    if (speech && speech.s.who === w) open = speech.env ? speech.env[((t - speech.startAt) / ENV_MS) | 0] === 1 : t < speech.mouthUntil;
+    face[w].open = open;
+  }
 }
+
+// ---- sound ----
+function renderSound() {
+  const b = $('sound');
+  const st = sound.state === 'failed' ? 'failed' : !soundOn ? 'off' : sound.state === 'ready' ? 'on' : 'loading';
+  b.dataset.state = st;
+  b.setAttribute('aria-pressed', String(soundOn));
+  b.setAttribute('aria-label', st === 'failed' ? 'Sound is not available here' : st === 'off' ? 'Turn the sound on' : st === 'on' ? 'Turn the sound off' : 'Sound is loading');
+  b.title = st === 'failed' ? sound.error : '';
+  b.disabled = st === 'failed';
+}
+
+function toggleSound() {
+  const t = performance.now();
+  if (!soundOn) {
+    if (!sound.unlock()) { renderSound(); return; }
+    soundOn = true;
+    $('sound').classList.remove('invite');
+    sound.load().then(renderSound);
+  } else {
+    soundOn = false;
+    sound.stop();
+    if (speech && speech.endAt) {      // carry on with this sentence in silence, at reading pace
+      speech.endAt = 0;
+      speech.env = null;
+      speech.scale = 1;
+      speech.nextAt = Math.max(speech.nextAt, t);
+    }
+  }
+  renderSound();
+}
+$('sound').addEventListener('click', toggleSound);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && soundOn) sound.resume(); });
+window.himDemo = { towers, sound };    // for looking at it from the browser's console
 
 // ---- poke and mode ----
 function poke(who, x, y) {
@@ -289,6 +378,7 @@ async function main() {
   modeButton('emily').textContent = 'Emily';
   modeButton('emily').disabled = false;
   modeButton('duo').disabled = false;
+  sound.load().then(renderSound);      // the voices, in the background, so the sound button answers at once
 }
 
 let lastStatus = 0, lastFrame = 0;
