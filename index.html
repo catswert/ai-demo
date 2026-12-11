@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0C2413">
+<title>Him and Emily</title>
+<style>
+  :root {
+    /* four shades of each character's colour, as on the towers (faces_data.h) */
+    --him0: #0C2413; --him1: #1C4A26; --him2: #3F9A45; --him3: #86FF6A;
+    --em0: #261F0A; --em1: #4F4312; --em2: #AB8F1E; --em3: #FFDC3D;
+  }
+  body { --c0: var(--him0); --c1: var(--him1); --c2: var(--him2); --c3: var(--him3); }
+  body[data-mode="emily"] { --c0: var(--em0); --c1: var(--em1); --c2: var(--em2); --c3: var(--em3); }
+  body[data-mode="duo"] { --c1: #3a4a1e; --c2: #8a9a34; --c3: #d6ee58; }
+  body[data-mode="duo"] #tower { background: linear-gradient(100deg, var(--him0) 0 38%, var(--em0) 62% 100%); }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: #050805; color: var(--c3);
+    font-family: ui-rounded, "SF Pro Rounded", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+    overscroll-behavior: none; touch-action: manipulation; -webkit-user-select: none; user-select: none;
+  }
+  #tower {
+    position: relative; height: 100vh; height: 100dvh; max-width: 520px; margin: 0 auto;
+    display: flex; flex-direction: column;
+    padding: max(10px, env(safe-area-inset-top)) 18px max(8px, env(safe-area-inset-bottom));
+    background: var(--c0); overflow: hidden;
+  }
+  #tower.flash::after {           /* a poke: the whole screen goes one shade lighter for a moment */
+    content: ""; position: absolute; inset: 0; background: var(--c3); opacity: .16; pointer-events: none;
+  }
+  #faces { display: flex; justify-content: center; gap: 14px; flex: none; padding-top: 2px; }
+  .face { background: none; border: 0; padding: 0; margin: 0; cursor: pointer; line-height: 0; transition: opacity .25s; }
+  .face canvas { image-rendering: pixelated; image-rendering: crisp-edges; display: block; }
+  .face[hidden] { display: none; }
+  .face.listening { opacity: .5; }
+  .face:focus-visible { outline: 2px solid var(--c2); outline-offset: 4px; }
+
+  #lines { flex: 1 1 0; min-height: 0; overflow: hidden; padding-top: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .line { margin: 0; font-size: clamp(19px, 5.6vw, 27px); line-height: 1.22; font-weight: 500; letter-spacing: .005em; overflow-wrap: anywhere; }
+  .line.him { color: var(--him2); }
+  .line.emily { color: var(--em2); }
+  .line.newest { font-weight: 700; }
+  .line.newest.him { color: var(--him3); }
+  .line.newest.emily { color: var(--em3); }
+  body[data-mode="duo"] .line.emily { text-align: right; padding-left: 12%; }
+  body[data-mode="duo"] .line.him { padding-right: 12%; }
+  #lines .wait { color: var(--c2); font-size: 16px; font-weight: 500; }
+
+  #controls { flex: none; display: flex; flex-direction: column; gap: 9px; padding-top: 8px; }
+  #pokes { display: flex; gap: 9px; }
+  button.poke, #modes button {
+    font: inherit; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+    border-radius: 12px; border: 2px solid var(--c1); background: transparent; color: var(--c3);
+    min-height: 46px; flex: 1; cursor: pointer;
+  }
+  button.poke { font-size: 15px; background: var(--c1); }
+  button.poke.him { --c1: var(--him1); --c3: var(--him3); }
+  button.poke.emily { --c1: var(--em1); --c3: var(--em3); }
+  button.poke:active { filter: brightness(1.5); transform: translateY(1px); }
+  #modes { display: flex; gap: 0; border: 2px solid var(--c1); border-radius: 12px; overflow: hidden; }
+  #modes button { border: 0; border-radius: 0; font-size: 13px; min-height: 42px; color: var(--c2); }
+  #modes button + button { border-left: 2px solid var(--c1); }
+  #modes button[aria-pressed="true"] { background: var(--c1); color: var(--c3); }
+  #modes button:disabled { opacity: .55; cursor: progress; }
+  button:focus-visible { outline: 2px solid var(--c3); outline-offset: 2px; }
+
+  #about { margin: 0; font-size: 11.5px; line-height: 1.35; color: var(--c2); text-align: center; }
+  #status { margin: 0; font-size: 11.5px; line-height: 1.35; color: var(--c2); text-align: center; font-variant-numeric: tabular-nums; }
+  #status button { font: inherit; color: var(--c3); background: none; border: 0; padding: 0 0 0 6px; text-decoration: underline; cursor: pointer; }
+  #tokens {
+    height: 4.35em; overflow: hidden; margin: 0; font: 11px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    color: var(--c2); display: flex; flex-wrap: wrap; align-content: flex-end; gap: 0 6px;
+    -webkit-user-select: text; user-select: text;
+  }
+  #tokens[hidden] { display: none; }
+  #tokens .fed { opacity: .55; }
+  #tokens .him { color: var(--him3); }
+  #tokens .emily { color: var(--em3); }
+  @media (min-width: 560px) { #tower { border-left: 1px solid #0f1a10; border-right: 1px solid #0f1a10; } }
+  @media (max-height: 620px) { .line { font-size: 18px; } #about { display: none; } }
+</style>
+</head>
+<body data-mode="him">
+<main id="tower">
+  <div id="faces">
+    <button class="face" id="face-him" aria-label="Him. Tap his face to poke him."><canvas width="64" height="80"></canvas></button>
+    <button class="face" id="face-emily" aria-label="Emily. Tap her face to poke her." hidden><canvas width="64" height="80"></canvas></button>
+  </div>
+  <div id="lines" aria-live="off"><p class="wait" id="wait">Loading his model…</p></div>
+  <div id="controls">
+    <div id="pokes">
+      <button class="poke him" id="poke-him">Poke him</button>
+      <button class="poke emily" id="poke-emily" hidden>Poke her</button>
+    </div>
+    <div id="modes" role="group" aria-label="Who is on screen">
+      <button data-mode="him" aria-pressed="true">Him</button>
+      <button data-mode="emily" aria-pressed="false" disabled>Emily</button>
+      <button data-mode="duo" aria-pressed="false" disabled>Together</button>
+    </div>
+    <p id="tokens" hidden></p>
+    <p id="status">starting</p>
+    <p id="about">Two language models trained from scratch for an art piece, running here in your browser with no server. In the piece each one lives on a small chip in its own tower.</p>
+  </div>
+</main>
+<noscript>This page runs two small language models in your browser and needs JavaScript.</noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>
